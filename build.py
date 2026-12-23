@@ -8,6 +8,7 @@ Each station: {"i": id (first 16 chars), "n": trading name, "b": brand, "a": add
 import json, os, time, urllib.request, urllib.error, datetime
 
 BASE = "https://www.fuel-finder.service.gov.uk"
+UA = "GCDevelopment-FuelPrices/1.0 (+https://gavla.github.io/gc-dev/)"
 
 def secret(name, file):
     v = os.environ.get(name)
@@ -15,14 +16,14 @@ def secret(name, file):
 
 def token():
     body = json.dumps({"client_id": secret("FF_CLIENT_ID", "client_id"), "client_secret": secret("FF_CLIENT_SECRET", "client_secret")}).encode()
-    req = urllib.request.Request(BASE + "/api/v1/oauth/generate_access_token", data=body, headers={"Content-Type": "application/json", "Accept": "application/json"})
+    req = urllib.request.Request(BASE + "/api/v1/oauth/generate_access_token", data=body, headers={"Content-Type": "application/json", "Accept": "application/json", "User-Agent": UA})
     r = json.load(urllib.request.urlopen(req, timeout=30))
     return r.get("data", r)["access_token"]
 
 def batches(path, tok):
     out, n = [], 1
     while True:
-        req = urllib.request.Request(f"{BASE}{path}?batch-number={n}", headers={"Authorization": "Bearer " + tok, "Accept": "application/json"})
+        req = urllib.request.Request(f"{BASE}{path}?batch-number={n}", headers={"Authorization": "Bearer " + tok, "Accept": "application/json", "User-Agent": UA})
         for attempt in range(4):
             try:
                 raw = urllib.request.urlopen(req, timeout=60).read(); break
