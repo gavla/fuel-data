@@ -43,6 +43,10 @@ print("worker uploaded")
 for n, f in [("FF_ID", "client_id"), ("FF_SECRET", "client_secret")]:
     need(call("PUT", f"/accounts/{acc}/workers/scripts/{NAME}/secrets",
               {"name": n, "text": open(os.path.expanduser(f"~/.fuelfinder/{f}")).read().strip(), "type": "secret_text"}), "secret")
+key_file = os.path.expanduser("~/.fuelfinder/run_key")
+if not os.path.exists(key_file):
+    open(key_file, "w").write(uuid.uuid4().hex + uuid.uuid4().hex); os.chmod(key_file, 0o600)
+need(call("PUT", f"/accounts/{acc}/workers/scripts/{NAME}/secrets", {"name": "RUN_KEY", "text": open(key_file).read().strip(), "type": "secret_text"}), "run key")
 print("secrets saved")
 need(call("PUT", f"/accounts/{acc}/workers/scripts/{NAME}/schedules", [{"cron": "*/30 * * * *"}]), "schedule")
 print("schedule: every 30 minutes")
