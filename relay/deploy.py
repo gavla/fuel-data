@@ -48,8 +48,8 @@ if not os.path.exists(key_file):
     open(key_file, "w").write(uuid.uuid4().hex + uuid.uuid4().hex); os.chmod(key_file, 0o600)
 need(call("PUT", f"/accounts/{acc}/workers/scripts/{NAME}/secrets", {"name": "RUN_KEY", "text": open(key_file).read().strip(), "type": "secret_text"}), "run key")
 print("secrets saved")
-need(call("PUT", f"/accounts/{acc}/workers/scripts/{NAME}/schedules", [{"cron": "*/30 * * * *"}]), "schedule")
-print("schedule: every 30 minutes")
+need(call("PUT", f"/accounts/{acc}/workers/scripts/{NAME}/schedules", [{"cron": "0-3,30-33 * * * *"}, {"cron": "5-10 3 * * *"}]), "schedule")
+print("schedule: price slices at :00-:03 and :30-:33, stations 03:05-03:10 UTC")
 need(call("POST", f"/accounts/{acc}/workers/scripts/{NAME}/subdomain", {"enabled": True}), "subdomain")
 sub = need(call("GET", f"/accounts/{acc}/workers/subdomain"), "subdomain name")["subdomain"]
 print(f"RELAY https://{NAME}.{sub}.workers.dev")

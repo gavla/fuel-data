@@ -28,32 +28,46 @@ async function newToken(env) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-// Streams batch 1, 2, 3... into KV until the API says the batch doesn't exist (404).
-async function copyBatches(env, tok, path, prefix, ttl) {
-  let n = 1;
-  for (; n <= 40; n++) {
+// Streams batches first..last into KV, stopping when the API says a batch doesn't exist (404).
+// Returns true when the end was reached. Done in small slices: the free plan gives each run very little time.
+async function copyBatches(env, tok, path, prefix, ttl, first, last) {
+  for (let n = first; n <= last; n++) {
     let r;
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
       r = await fetch(`${BASE}${path}?batch-number=${n}`, { headers: { authorization: `Bearer ${tok}`, accept: "application/json", "user-agent": UA } });
       if (r.status !== 429) break;
-      await sleep(20000 * (attempt + 1));   // Fuel Finder throttles short bursts: back right off
+      await sleep(5000 * (attempt + 1));
     }
-    if (r.status === 404) break;
+    if (r.status === 404) return true;
     if (!r.ok) throw new Error(`${prefix}${n} ${r.status}`);
     await env.FUEL.put(`${prefix}${n}`, r.body, { expirationTtl: ttl });
-    await sleep(2000);  // one request every 2 seconds: gentler than their 100-a-minute limit, which is stricter in bursts
+    if (n < last) await sleep(1500);
   }
-  return n - 1;
+  return false;
 }
 
-async function refresh(env) {
+const SLICE = 5;   // batches per run
+
+// Scheduled runs: minutes 0-3 and 30-33 copy price slices 1-5, 6-10, 11-15, 16-20;
+// 03:05-03:10 copy station slices (stations change rarely).
+async function refresh(env, when = new Date()) {
   const tok = await token(env);
-  await copyBatches(env, tok, "/api/v1/pfs/fuel-prices", "p", 3 * 3600);
-  // station details: once a day (03:00-03:29 UTC run), or if they're missing
-  const now = new Date();
-  if ((now.getUTCHours() === 3 && now.getUTCMinutes() < 30) || !(await env.FUEL.get("s1", { type: "stream" }))) {
-    await copyBatches(env, tok, "/api/v1/pfs", "s", 3 * 86400);
+  const m = when.getUTCMinutes(), h = when.getUTCHours();
+  if (h === 3 && m >= 5 && m <= 10) {
+    const i = m - 5;
+    return copyBatches(env, tok, "/api/v1/pfs", "s", 3 * 86400, i * SLICE + 1, i * SLICE + SLICE);
   }
+  const i = m % 30;
+  if (i > 3) return;
+  return copyBatches(env, tok, "/api/v1/pfs/fuel-prices", "p", 3 * 3600, i * SLICE + 1, i * SLICE + SLICE);
+}
+
+// Manual: copy one slice of prices or stations (used once to seed stations, and for testing).
+async function manual(env, kind, slice) {
+  const tok = await token(env);
+  return kind === "s"
+    ? copyBatches(env, tok, "/api/v1/pfs", "s", 3 * 86400, slice * SLICE + 1, slice * SLICE + SLICE)
+    : copyBatches(env, tok, "/api/v1/pfs/fuel-prices", "p", 3 * 3600, slice * SLICE + 1, slice * SLICE + SLICE);
 }
 
 // Serves [batch1,batch2,...] by streaming the stored batches back to back, with a short edge cache.
@@ -73,14 +87,14 @@ async function serve(env, prefix, ctx, request) {
   parts.forEach((p, i) => { if (i) chunks.push(enc.encode(",")); chunks.push(p); });
   chunks.push(enc.encode("]"));
   const body = new Blob(chunks);
-  const res = new Response(body, { headers: { "content-type": "application/json", "cache-control": `public, max-age=${prefix === "p" ? 600 : 21600}`, "x-batches": String(parts.length) } });
+  const res = new Response(body, { headers: { "content-type": "application/json", "cache-control": `public, max-age=${prefix === "p" ? 120 : 21600}`, "x-batches": String(parts.length) } });
   if (parts.length) ctx.waitUntil(cache.put(key, res.clone()));   // never cache "no data yet"
   return res;
 }
 
 export default {
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(refresh(env));
+    ctx.waitUntil(refresh(env, new Date(event.scheduledTime)));
   },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -88,7 +102,8 @@ export default {
     if (url.pathname === "/run" && env.RUN_KEY && url.searchParams.get("key") === env.RUN_KEY) {
       // private manual refresh for testing; reports what happened
       const t = Date.now();
-      try { await refresh(env); return Response.json({ ok: true, ms: Date.now() - t }); }
+      const kind = url.searchParams.get("kind") === "s" ? "s" : "p", slice = Number(url.searchParams.get("slice") || 0);
+      try { const end = await manual(env, kind, slice); return Response.json({ ok: true, end, ms: Date.now() - t }); }
       catch (e) { return Response.json({ ok: false, error: String(e), ms: Date.now() - t }, { status: 500 }); }
     }
     if (url.pathname === "/prices") return serve(env, "p", ctx, request);
