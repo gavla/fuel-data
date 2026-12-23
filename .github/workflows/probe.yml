@@ -1,7 +1,0 @@
-name: Probe
-on: workflow_dispatch
-jobs:
-  probe:
-    runs-on: ubuntu-latest
-    steps:
-      - run: curl -s -m 30 https://fuel-probe.holy-tooth-d492.workers.dev/; echo
